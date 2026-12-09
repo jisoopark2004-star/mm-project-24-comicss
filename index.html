@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Тема 24 — Интерактивный комикс (Parallax + Web Audio)</title>
+  <style>
+    :root {
+      --bg: #11131a;
+      --panel: #1b1f2c;
+      --text: #f3f5fa;
+      --muted: #9aa3b8;
+      --accent: #ff6b8b;
+      --accent-2: #6be7ff;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+      overflow-x: hidden;
+    }
+
+    /* Верхняя панель управления (звук, гироскоп, FPS) */
+    .hud {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: rgba(17, 19, 26, 0.88);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .hud-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    button {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      cursor: pointer;
+      transition: transform 0.15s ease, background 0.2s ease;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    .stats {
+      font-size: 13px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .comic-container {
+      max-width: 780px;
+      margin: 24px auto 80px;
+      padding: 0 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    /* Кадр комикса */
+    .panel {
+      position: relative;
+      height: 340px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 2px solid rgba(255, 255, 255, 0.12);
+      background: var(--panel);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+      transform: translateY(20px);
+      opacity: 0;
+      transition: opacity 0.6s ease, transform 0.6s ease;
+    }
+
+    .panel.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Слои параллакса (двигаются через GPU-свойство transform) */
+    .layer {
+      position: absolute;
+      inset: -24px;
+      will-change: transform;
+      transition: transform 0.08s linear;
+      pointer-events: none;
+    }
+
+    .layer-sky-1 {
+      background: radial-gradient(circle at 20% 25%, #3b2d68 0%, #141724 70%);
+      --depth: 0.25;
+    }
+
+    .layer-city-2 {
+      background:
+        linear-gradient(135deg, rgba(107, 231, 255, 0.14), transparent 55%),
+        repeating-linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0.04) 0px,
+          rgba(255, 255, 255, 0.04) 36px,
+          transparent 36px,
+          transparent 72px
+        );
+      --depth: 0.55;
+    }
+
+    .layer-fg-3 {
+      background: radial-gradient(circle at 80% 80%, rgba(255, 107, 139, 0.22), transparent 50%);
+      --depth: 0.9;
+    }
+
+    /* Анимированный объект внутри кадра */
+    .hero-orb {
+      position: absolute;
+      right: 28px;
+      top: 28px;
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #fff, var(--accent-2) 45%, #24587a);
+      box-shadow: 0 0 28px rgba(107, 231, 255, 0.55);
+      animation: floatPulse 3.2s ease-in-out infinite;
+    }
+
+    @keyframes floatPulse {
+      0%, 100% { transform: translateY(0) scale(1); }
+      50% { transform: translateY(-10px) scale(1.05); }
+    }
+
+    /* Текст и реплики комикса */
+    .caption-box {
+      position: relative;
+      z-index: 2;
+      height: 100%;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .badge {
+      align-self: flex-start;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: rgba(0, 0, 0, 0.5);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: var(--accent-2);
+    }
+
+    .bubble {
+      max-width: 85%;
+      padding: 14px 18px;
+      border-radius: 16px;
+      background: rgba(15, 18, 28, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .bubble h2 {
+      font-size: 18px;
+      margin-bottom: 4px;
+    }
+
+    .bubble p {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .action-btn {
+      align-self: flex-end;
+      background: rgba(255, 107, 139, 0.2);
+      border-color: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <header class="hud">
+    <div class="hud-controls">
+      <button id="enableAudioBtn" class="primary">Включить звук и гироскоп</button>
+      <button id="toggleAmbBtn">Эмбиент: ВКЛ</button>
+      <button id="cleanupBtn">Очистить аудио</button>
+    </div>
+    <div class="stats" id="statsText">FPS: -- | Аудио: выкл</div>
+  </header>
+
+  <main class="comic-container" id="comicRoot">
+    <article class="panel" data-sfx="whoosh" data-freq="260">
+      <div class="layer layer-sky-1"></div>
+      <div class="layer layer-city-2"></div>
+      <div class="layer layer-fg-3"></div>
+      <div class="hero-orb"></div>
+      <div class="caption-box">
+        <span class="badge">КАДР 01 • ВСТУПЛЕНИЕ</span>
+        <div class="bubble">
+          <h2>Сигнал над крышами</h2>
+          <p>Листай вниз или наклоняй телефон — слои смещаются с разной глубиной, а кадры запускают звуковой отклик.</p>
+        </div>
+        <button class="action-btn" data-play-sfx="chime" data-freq="523.25">Проверить звук кадра</button>
+      </div>
+    </article>
+
+    <article class="panel" data-sfx="whoosh" data-freq="330">
+      <div class="layer layer-sky-1"></div>
+      <div class="layer layer-city-2"></div>
+      <div class="layer layer-fg-3"></div>
+      <div class="caption-box">
+        <span class="badge">КАДР 02 • ПОВОРОТ СЮЖЕТА</span>
+        <div class="bubble">
+          <h2>Эхо в звуковом буфере</h2>
+          <p>Web Audio API синтезирует короткие эффекты и фоновый тон в реальном времени без задержек на загрузку тяжелых файлов.</p>
+        </div>
+        <button class="action-btn" data-play-sfx="chime" data-freq="659.25">Импульс реплики</button>
+      </div>
+    </article>
+
+    <article class="panel" data-sfx="whoosh" data-freq="392">
+      <div class="layer layer-sky-1"></div>
+      <div class="layer layer-city-2"></div>
+      <div class="layer layer-fg-3"></div>
+      <div class="caption-box">
+        <span class="badge">КАДР 03 • ФИНАЛ СЦЕНЫ</span>
+        <div class="bubble">
+          <h2>Готово к Live Demo</h2>
+          <p>Кнопка «Очистить аудио» останавливает генераторы и корректно освобождает ресурсы при завершении сеанса.</p>
+        </div>
+        <button class="action-btn" data-play-sfx="chime" data-freq="783.99">Финальный аккорд</button>
+      </div>
+    </article>
+  </main>
+
+  <script>
+    // --- 1. Web Audio API менеджер ---
+    const audioEngine = {
+      ctx: null,
+      masterGain: null,
+      ambOsc1: null,
+      ambOsc2: null,
+      ambGain: null,
+      ambientEnabled: true,
+
+      async initAndUnlock() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+          this.masterGain = this.ctx.createGain();
+          this.masterGain.gain.value = 0.35;
+          this.masterGain.connect(this.ctx.destination);
+          this.startAmbient();
+        }
+        if (this.ctx.state === 'suspended') {
+          await this.ctx.resume();
+        }
+        updateStats();
+      },
+
+      startAmbient() {
+        if (!this.ctx || this.ambOsc1) return;
+        this.ambGain = this.ctx.createGain();
+        this.ambGain.gain.value = this.ambientEnabled ? 0.08 : 0;
+
+        this.ambOsc1 = this.ctx.createOscillator();
+        this.ambOsc2 = this.ctx.createOscillator();
+        this.ambOsc1.type = 'sine';
+        this.ambOsc2.type = 'triangle';
+        this.ambOsc1.frequency.value = 110;
+        this.ambOsc2.frequency.value = 164.81;
+
+        this.ambOsc1.connect(this.ambGain);
+        this.ambOsc2.connect(this.ambGain);
+        this.ambGain.connect(this.masterGain);
+
+        this.ambOsc1.start();
+        this.ambOsc2.start();
+      },
+
+      setAmbient(enabled) {
+        this.ambientEnabled = enabled;
+        if (this.ambGain && this.ctx) {
+          this.ambGain.gain.setTargetAtTime(enabled ? 0.08 : 0, this.ctx.currentTime, 0.08);
+        }
+      },
+
+      playTone(freq = 440, duration = 0.22, type = 'sine') {
+        if (!this.ctx || this.ctx.state !== 'running') return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.25, now + duration);
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.25, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+      },
+
+      async dispose() {
+        try {
+          this.ambOsc1?.stop();
+          this.ambOsc2?.stop();
+          this.ambOsc1?.disconnect();
+          this.ambOsc2?.disconnect();
+          this.ambGain?.disconnect();
+          this.masterGain?.disconnect();
+          if (this.ctx) {
+            await this.ctx.close();
+          }
+        } catch (_) {}
+        this.ctx = null;
+        this.masterGain = null;
+        this.ambOsc1 = null;
+        this.ambOsc2 = null;
+        this.ambGain = null;
+        updateStats();
+      }
+    };
+
+    // --- 2. Параллакс (скролл + указатель/гироскоп) ---
+    let tiltX = 0;
+    let tiltY = 0;
+
+    function applyParallax() {
+      const panels = document.querySelectorAll('.panel');
+      const vh = window.innerHeight || 1;
+
+      panels.forEach((panel) => {
+        const rect = panel.getBoundingClientRect();
+        const progress = (rect.top + rect.height * 0.5 - vh * 0.5) / vh;
+        const layers = panel.querySelectorAll('.layer');
+
+        layers.forEach((layer) => {
+          const depth = parseFloat(getComputedStyle(layer).getPropertyValue('--depth')) || 0.5;
+          const moveX = tiltX * 18 * depth;
+          const moveY = (progress * 36 + tiltY * 14) * depth;
+          layer.style.transform = `translate3d(${moveX.toFixed(1)}px, ${moveY.toFixed(1)}px, 0)`;
+        });
+      });
+    }
+
+    window.addEventListener('scroll', applyParallax, { passive: true });
+    window.addEventListener('pointermove', (e) => {
+      tiltX = (e.clientX / window.innerWidth - 0.5) * 2;
+      tiltY = (e.clientY / window.innerHeight - 0.5) * 2;
+      applyParallax();
+    }, { passive: true });
+
+    async function requestGyroIfNeeded() {
+      if (typeof DeviceOrientationEvent !== 'undefined' &&
+          typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const state = await DeviceOrientationEvent.requestPermission();
+          if (state === 'granted') {
+            window.addEventListener('deviceorientation', (e) => {
+              tiltX = Math.max(-1, Math.min(1, (e.gamma || 0) / 30));
+              tiltY = Math.max(-1, Math.min(1, ((e.beta || 45) - 45) / 30));
+              applyParallax();
+            }, { passive: true });
+          }
+        } catch (_) {}
+      }
+    }
+
+    // --- 3. Появление кадров + звуковой отклик ---
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          const freq = Number(entry.target.dataset.freq || 300);
+          audioEngine.playTone(freq, 0.16, 'triangle');
+        }
+      });
+    }, { threshold: 0.35 });
+
+    document.querySelectorAll('.panel').forEach((panel) => observer.observe(panel));
+
+    document.querySelectorAll('[data-play-sfx]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await audioEngine.initAndUnlock();
+        const freq = Number(btn.dataset.freq || 523.25);
+        audioEngine.playTone(freq, 0.28, 'sine');
+      });
+    });
+
+    // --- 4. Кнопки HUD и счетчик FPS ---
+    const statsEl = document.getElementById('statsText');
+    let currentFps = '--';
+
+    function updateStats() {
+      const audioState = audioEngine.ctx ? audioEngine.ctx.state : 'выкл';
+      statsEl.textContent = `FPS: ${currentFps} | Аудио: ${audioState}`;
+    }
+
+    document.getElementById('enableAudioBtn').addEventListener('click', async () => {
+      await audioEngine.initAndUnlock();
+      await requestGyroIfNeeded();
+      audioEngine.playTone(440, 0.18, 'sine');
+    });
+
+    document.getElementById('toggleAmbBtn').addEventListener('click', (e) => {
+      const next = !audioEngine.ambientEnabled;
+      audioEngine.setAmbient(next);
+      e.target.textContent = `Эмбиент: ${next ? 'ВКЛ' : 'ВЫКЛ'}`;
+    });
+
+    document.getElementById('cleanupBtn').addEventListener('click', async () => {
+      await audioEngine.dispose();
+    });
+
+    let frames = 0;
+    let lastTime = performance.now();
+    function loop(now) {
+      frames += 1;
+      if (now - lastTime >= 1000) {
+        currentFps = String(Math.round((frames * 1000) / (now - lastTime)));
+        frames = 0;
+        lastTime = now;
+        updateStats();
+      }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+    applyParallax();
+  </script>
+</body>
+</html>
